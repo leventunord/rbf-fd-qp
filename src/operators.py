@@ -176,9 +176,8 @@ def get_operator_weights(
     weights = (w_poly + w_rbf) / scale_factor
     return weights.flatten()
 
-def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, opt, gamma=3.0, max_retries_opt=20):
+def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, opt, gamma=3.0, max_retries=20):
     K_current = K_init
-    max_retries_auto_K = 15
 
     # best of history
     best_ratio = -1.0
@@ -187,7 +186,7 @@ def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, op
 
     # auto K
 
-    for _ in range(max_retries_auto_K + 1):
+    for _ in range(max_retries + 1):
         stencil_points, stencil_ids = stencil_fetcher(K_current)
         weights = get_operator_weights(stencil=stencil_points, **weight_kwargs)
         
@@ -226,7 +225,7 @@ def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, op
         best_weights = None
         best_stencil_ids = None
         
-        for _ in range(max_retries_opt + 1):
+        for _ in range(max_retries + 1):
             stencil_points, stencil_ids = stencil_fetcher(K_current)
             weights = get_operator_weights(stencil=stencil_points, **opt_kwargs)
 

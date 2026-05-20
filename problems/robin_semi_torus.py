@@ -1,7 +1,6 @@
 from src import *
 import scipy.sparse as sparse
-from scipy.sparse.linalg import splu, LinearOperator, svds
-from scipy.sparse.linalg import svds
+from scipy.sparse.linalg import splu, LinearOperator, svds, onenormest
 
 def generate_semi_torus(N, R=2.0, r=1.0):
     theta, phi = sp.symbols('theta phi', real=True)
@@ -93,7 +92,7 @@ def compute_mms_torus(manifold, n_vecs):
 
     return u_vals, f_vals, u_lap_vals, u_grad_vals, g_vals
 
-def solve_poisson_robin_schur(L, D_n, f, g, id_interior, id_boundary, N, require_st=False):
+def solve_poisson_robin_schur(L, D_n, f, g, id_interior, id_boundary, N, err='l2', require_st=False):
     """
     system:
     [ A_II   A_IB ] [ u_I ] = [ f_I ]
@@ -134,21 +133,37 @@ def solve_poisson_robin_schur(L, D_n, f, g, id_interior, id_boundary, N, require
 
     if require_st:
         def matvec(x):
-            return lu.solve(x)
+                return lu.solve(x)
 
         def rmatvec(x):
-            return lu.solve(x, trans='T')
+                return lu.solve(x, trans='T')
 
-        A_inv_op = LinearOperator(A_prime.shape, matvec=matvec, rmatvec=rmatvec)
-        
-        u, s, vt = svds(A_inv_op, k=1, which='LM')
-        st_norm = s[0]
-        
-        return u_num, st_norm
+        if err == 'l2':
+            A_inv_op = LinearOperator(A_prime.shape, matvec=matvec, rmatvec=rmatvec)
+            
+            u, s, vt = svds(A_inv_op, k=1, which='LM')
+            st_norm = s[0]
+            
+            return u_num, st_norm
+        elif err == 'max':
+            A_inv_op = LinearOperator(A_prime.shape, matvec=matvec, rmatvec=rmatvec)
+            
+            st_norm_inf = onenormest(A_inv_op.T)
+            
+            return u_num, st_norm_inf
 
     return u_num
 
-def robin_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, lap_opt='qp', dn_opt='qp', seed=None):
+def robin_semi_torus(N=6400, l=4, K=25, l_bd=4, K_bd=30, opt=True, seed=None, err='l2'):
+    # params matching
+
+    # l_bd=1, K_bd=15
+    # l=2, K=15, l_bd=2, K_bd=20
+    # l=3, K=20, l_bd=3, K_bd=25
+    # l=4, K=25, l_bd=4, K_bd=30
+    # l=5, K=30, l_bd=5, K_bd=35
+    # l_bd=6, K_bd=40
+
     #-- PARAMETERS --#
     kappa = 3
     delta = 1e-5
@@ -185,9 +200,9 @@ def robin_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, lap_opt='qp', dn_op
             weight_kwargs=lap_kwargs,
             K_init=K,
             expected_sign=-1,
-            opt=lap_opt,
+            opt='qp' if opt else None,
             gamma=3.0,
-            max_retries_opt=45
+            max_retries=35,
         )
 
         L[i_id, stencil_ids] = weights_lap
@@ -205,37 +220,41 @@ def robin_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, lap_opt='qp', dn_op
             'tangent_basis': manifold.get_local_basis(manifold.params[b_id])[0],
             'operator': 'dn',
             'n_vec': n_vec,
-            'l': l_grad,
+            'l': l_bd,
         }
 
         weights_grad_n, stencil_ids = get_stable_weights(
             stencil_fetcher=fetcher_bd,
             weight_kwargs=grad_kwargs,
-            K_init=K_grad,
+            K_init=K_bd,
             expected_sign=1,
-            opt=dn_opt,
-            gamma=3.0
+            opt='qp' if opt else None,
+            gamma=3.0,
+            max_retries=15,
         )
         
         D_n[b_id, stencil_ids] = weights_grad_n
     
-    u_num, st = solve_poisson_robin_schur(L, D_n, f_vals, g_vals, id_interior, id_boundary, N, require_st=True)
+    u_num, st = solve_poisson_robin_schur(L, D_n, f_vals, g_vals, id_interior, id_boundary, N, err=err, require_st=True)
 
     #-- VALIDATION --#
 
     fe_interior = np.abs(L[id_interior, :].dot(u_vals) - u_lap_vals[id_interior])
-    fe_interior_l2 = np.sqrt(np.sum(fe_interior ** 2) / num_interior)
-    # fe_interior_max = np.max(fe_interior)
-
     fe_boundary = np.abs(D_n[id_boundary, :].dot(u_vals) - np.sum(n_vecs[id_boundary] * u_grad_vals[id_boundary], axis=1))
-    fe_boundary_l2 = np.sqrt(np.sum(fe_boundary ** 2) / num_boundary)
-    # fe_boundary_max = np.max(fe_boundary)
-
     ie = np.abs(u_num - u_vals) # shape: (N,)
-    ie_l2 = np.sqrt(np.sum(ie ** 2) / N)
-    # ie_max = np.max(ie)
 
-    return fe_interior_l2, fe_boundary_l2, ie_l2, st
+    if err == 'l2':
+        fe_interior_l2 = np.sqrt(np.sum(fe_interior ** 2) / num_interior)
+        fe_boundary_l2 = np.sqrt(np.sum(fe_boundary ** 2) / num_boundary)
+        ie_l2 = np.sqrt(np.sum(ie ** 2) / N)
+
+        return fe_interior_l2, fe_boundary_l2, ie_l2, st
+    elif err == 'max':
+        fe_interior_max = np.max(fe_interior)
+        fe_boundary_max = np.max(fe_boundary)
+        ie_max = np.max(ie)
+
+        return fe_interior_max, fe_boundary_max, ie_max, st
 
 if __name__ == "__main__":
     fe_interior_l2, fe_boundary_l2, ie_l2, st = robin_semi_torus()
