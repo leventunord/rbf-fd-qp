@@ -155,10 +155,71 @@ def precompute_schur_solver_bdf4(L, D_n, id_interior, id_boundary, N, dt, nu):
     
     return solve_LU, A_IB, B_BB_inv, B_BI
 
+def generate_irk4_startup(u_n0_full, L_csr, D_n_csr, id_interior, id_boundary, dt, nu, get_fg):
+    sq3 = np.sqrt(3)
+    c1, c2 = 0.5 - sq3/6.0, 0.5 + sq3/6.0
+    a11, a12 = 0.25, 0.25 - sq3/6.0
+    a21, a22 = 0.25 + sq3/6.0, 0.25
+    b1, b2 = 0.5, 0.5
+
+    N = u_n0_full.shape[0]
+    L_II = L_csr[id_interior, :][:, id_interior]
+    L_IB = L_csr[id_interior, :][:, id_boundary]
+    B_BI = D_n_csr[id_boundary, :][:, id_interior]
+    
+    num_boundary = len(id_boundary)
+    I_B = sparse.eye(num_boundary, format='csr')
+    B_BB = D_n_csr[id_boundary, :][:, id_boundary] + I_B
+    B_BB_inv = sparse.diags(1.0 / B_BB.diagonal(), format='csr')
+
+    A_mat = nu * (L_II - L_IB @ B_BB_inv @ B_BI)
+    I_I = sparse.eye(len(id_interior), format='csr')
+
+    M11 = I_I - dt * a11 * A_mat
+    M12 = -dt * a12 * A_mat
+    M21 = -dt * a21 * A_mat
+    M22 = I_I - dt * a22 * A_mat
+
+    M = sparse.bmat([[M11, M12], [M21, M22]], format='csc')
+    solve_irk4 = splinalg.factorized(M)
+
+    u_full_history = [u_n0_full.copy()]
+    y_n = u_n0_full[id_interior].copy()
+    t_n = 0.0
+
+    for _ in range(3):
+        t1 = t_n + c1 * dt
+        t2 = t_n + c2 * dt
+
+        f_I_1, g_B_1 = get_fg(t1)
+        f_I_2, g_B_2 = get_fg(t2)
+
+        phi_1 = nu * (L_IB @ (B_BB_inv @ g_B_1)) + f_I_1
+        phi_2 = nu * (L_IB @ (B_BB_inv @ g_B_2)) + f_I_2
+
+        A_yn = A_mat @ y_n
+        rhs = np.concatenate([A_yn + phi_1, A_yn + phi_2])
+
+        k = solve_irk4(rhs)
+        N_I = len(id_interior)
+        k1, k2 = k[:N_I], k[N_I:]
+
+        y_n = y_n + dt * (b1 * k1 + b2 * k2)
+        t_n += dt
+        
+        f_I_n, g_B_n = get_fg(t_n)
+        u_B_n = B_BB_inv @ (g_B_n - B_BI @ y_n)
+        
+        u_full = np.zeros(N)
+        u_full[id_interior] = y_n
+        u_full[id_boundary] = u_B_n
+        u_full_history.append(u_full)
+
+    return u_full_history
+
 def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_opt='qp', seed=None, vis=False):
     delta = 1e-5
 
-    # print(f"Helical Pipe: N = {N} l_in = {l} l_bd = {l_grad}")
 
     if seed is not None:
         np.random.seed(seed)
@@ -184,7 +245,8 @@ def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_o
             K_init=K,
             expected_sign=-1,
             opt=lap_opt,
-            gamma=3.0
+            gamma=3.0,
+            max_retries=35,
         )
         L[i_id, stencil_ids] = weights_lap
 
@@ -210,7 +272,8 @@ def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_o
             K_init=K_grad,
             expected_sign=1,
             opt=dn_opt,
-            gamma=3.0
+            gamma=3.0,
+            max_retries=15,
         )
         D_n[b_id, stencil_ids] = weights_grad_n
 
@@ -223,12 +286,28 @@ def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_o
 
     u_num = np.zeros(N) 
 
-    u_n3 = np.exp(3 * dt) * u_vals
-    u_n2 = np.exp(2 * dt) * u_vals
-    u_n1 = np.exp(1 * dt) * u_vals
-    u_n0 = np.exp(0 * dt) * u_vals
+    def get_fg(t):
+        g_t = np.exp(-t) * g_vals
+        f_t = -np.exp(-t) * u_vals - nu * np.exp(-t) * u_lap_vals
+        return f_t[id_interior], g_t[id_boundary]
 
-    for step in range(1, n_steps + 1):
+    u_init = u_vals.copy()
+    u_rk4_history = generate_irk4_startup(
+        u_init, L.tocsr(), D_n.tocsr(), id_interior, id_boundary, dt, nu, get_fg
+    )
+
+    # for step_irk in range(1, 4):
+    #     t_irk = step_irk * dt
+    #     u_exact_irk = np.exp(-t_irk) * u_vals
+    #     err_irk = np.sqrt(np.sum(np.abs(u_rk4_history[step_irk] - u_exact_irk) ** 2) / N)
+    #     print(f"IRK4 Step {step_irk:4d} | t = {t_irk:.4f} | L2 Error: {err_irk:.3e}")
+    
+    u_n3 = u_rk4_history[0]  # t = 0
+    u_n2 = u_rk4_history[1]  # t = dt
+    u_n1 = u_rk4_history[2]  # t = 2dt
+    u_n0 = u_rk4_history[3]  # t = 3dt
+
+    for step in range(4, n_steps + 1):
         t_n1 = step * dt
         
         g_vals_n1 = np.exp(-t_n1) * g_vals
@@ -257,10 +336,10 @@ def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_o
         u_n1 = u_n0
         u_n0 = u_num.copy()
 
-        if step % 10 == 0:
-            u_exact_current = np.exp(-t_n1) * u_vals
-            current_ie_l2 = np.sqrt(np.sum(np.abs(u_num - u_exact_current) ** 2) / N)
-            # print(f"Step {step:4d} | t = {t_n1:.4f} | L2 Error: {current_ie_l2:.3e}")
+        # if step % 10 == 0:
+        #     u_exact_current = np.exp(-t_n1) * u_vals
+        #     current_ie_l2 = np.sqrt(np.sum(np.abs(u_num - u_exact_current) ** 2) / N)
+        #     print(f"Step {step:4d} | t = {t_n1:.4f} | L2 Error: {current_ie_l2:.3e}")
 
     u_exact_T = np.exp(-T_end) * u_vals
 
@@ -277,3 +356,4 @@ def heat_helical_pipe(N=6400, l=4, K=35, l_grad=4, K_grad=35, lap_opt='qp', dn_o
 
 if __name__ == "__main__":
     ie_l2 = heat_helical_pipe(N=51200, l=4, K=30, l_grad=4, K_grad=30, seed=0)
+    print(f"L2 IE: {ie_l2:.3e}")

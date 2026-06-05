@@ -1,7 +1,6 @@
 from itertools import combinations_with_replacement
 import numpy as np
 from cvxopt import matrix, solvers
-from scipy.optimize import linprog
 
 solvers.options['show_progress'] = False
 
@@ -26,6 +25,7 @@ def get_polynomial_basis(degree, dim):
 def get_operator_weights(
         stencil, tangent_basis, l,
         operator='lap',
+        method='rbf-fd',
         opt=None, n_vec=None,
     ):
     # hyperparameters
@@ -173,10 +173,14 @@ def get_operator_weights(
     projector = np.eye(K) - P @ P_inv_block
     w_rbf = dPhi @ Phi_inv @ projector
     
-    weights = (w_poly + w_rbf) / scale_factor
+    if method == 'rbf-fd':
+        weights = (w_poly + w_rbf) / scale_factor
+    elif method == 'gmls':
+        weights = w_poly / scale_factor
+
     return weights.flatten()
 
-def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, opt, gamma=3.0, max_retries=20):
+def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, method='rbf-fd', opt='qp', gamma=3.0, max_retries=20):
     K_current = K_init
 
     # best of history
@@ -188,7 +192,7 @@ def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, op
 
     for _ in range(max_retries + 1):
         stencil_points, stencil_ids = stencil_fetcher(K_current)
-        weights = get_operator_weights(stencil=stencil_points, **weight_kwargs)
+        weights = get_operator_weights(stencil=stencil_points, **weight_kwargs, method=method)
         
         if K_current == K_init:
             initial_weights = weights
@@ -227,7 +231,7 @@ def get_stable_weights(stencil_fetcher, weight_kwargs, K_init, expected_sign, op
         
         for _ in range(max_retries + 1):
             stencil_points, stencil_ids = stencil_fetcher(K_current)
-            weights = get_operator_weights(stencil=stencil_points, **opt_kwargs)
+            weights = get_operator_weights(stencil=stencil_points, **opt_kwargs, method=method)
 
             if weights is not None:
                 w_center, w_neighbors = weights[0], weights[1:]

@@ -96,7 +96,7 @@ def get_eigs(num_eigs, L, D_n, id_interior, id_boundary):
 
     return evals, evecs
 
-def eigs_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, num_eigs=20, lap_opt='qp', dn_opt='qp', seed=None, require_manifold=False):
+def eigs_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, num_eigs=20, lap_opt='qp', dn_opt='qp', seed=None):
     #-- PARAMETERS --#
     kappa = 3
     delta = 1e-5
@@ -127,7 +127,8 @@ def eigs_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, num_eigs=20, lap_opt
             K_init=K,
             expected_sign=-1,
             opt=lap_opt,
-            gamma=3.0
+            gamma=3.0,
+            max_retries=35,
         )
 
         L[i_id, stencil_ids] = weights_lap
@@ -154,15 +155,14 @@ def eigs_semi_torus(N=6400, l=4, K=25, l_grad=4, K_grad=30, num_eigs=20, lap_opt
             K_init=K_grad,
             expected_sign=1,
             opt=dn_opt,
-            gamma=3.0
+            gamma=3.0,
+            max_retries=15,
         )
         
         D_n[b_id, stencil_ids] = weights_grad_n
     
     evals, evecs = get_eigs(num_eigs, L, D_n, id_interior, id_boundary)
 
-    if require_manifold:
-        return evals, evecs, manifold
     return evals, evecs
 
 if __name__ == "__main__":

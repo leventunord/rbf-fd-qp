@@ -281,11 +281,7 @@ def solve_interface_system(manifold_p, manifold_m, L_p, D_n_p, L_m, D_n_m,
     return U_p_num, U_m_num
 
 
-def interface_paraboloid(N=6400, l=4, K=25, l_bd=4, K_bd=35, seed=None, vis=False):
-    # params: 
-    # l=4, K=25, l_bd=4, K_bd=35
-    # l=3, K=20, l_bd=2, K_bd=25
-
+def interface_paraboloid(N=6400, l=4, K=25, l_bd=4, K_bd=35, seed=None):
     if seed is not None:
         np.random.seed(seed)
 
@@ -318,9 +314,6 @@ def interface_paraboloid(N=6400, l=4, K=25, l_bd=4, K_bd=35, seed=None, vis=Fals
     ie_global = np.abs(U_num_global - u_exact_global)
     ie_global_l2 = np.sqrt(np.sum(ie_global**2) / N_T)
 
-    if vis:
-        pts_global = np.vstack([manifold_m.points, manifold_p.points])
-        return pts_global, U_num_global, ie_global,
     return ie_global_l2
 
 if __name__ == "__main__":
