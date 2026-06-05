@@ -115,7 +115,7 @@ def build_operators(manifold, n_vecs_if, K, l, K_bd, l_bd, is_plus=True):
             'tangent_basis': manifold.get_local_basis(manifold.params[i_id])[0],
             'operator': 'lap', 'l': l
         }
-        weights, stencil = get_stable_weights(fetcher, lap_kwargs, K, -1, 'qp', 3.0, max_retries=35)
+        weights, stencil = get_stable_weights(fetcher, lap_kwargs, K, -1, opt='qp', gamma=3.0, max_retries=35)
         L[i_id, stencil] = weights
 
     for i, b_id in enumerate(manifold.id_interface):
@@ -129,7 +129,7 @@ def build_operators(manifold, n_vecs_if, K, l, K_bd, l_bd, is_plus=True):
             'tangent_basis': manifold.get_local_basis(manifold.params[b_id])[0],
             'operator': 'dn', 'n_vec': n_vec, 'l': l_bd
         }
-        weights, stencil = get_stable_weights(fetcher, grad_kwargs, K_bd, 1, 'qp', 3.0, max_retries=15)
+        weights, stencil = get_stable_weights(fetcher, grad_kwargs, K_bd, 1, opt='qp', gamma=3.0, max_retries=15)
         D_n[b_id, stencil] = weights
 
     return L, D_n
@@ -246,5 +246,5 @@ def interface_sphere(N=6400, l=4, K=25, l_bd=4, K_bd=30, seed=None):
     return ie_global_l2
 
 if __name__ == "__main__":
-    ie = interface_sphere(N=6400, seed=0)
+    ie = interface_sphere(N=25600, seed=0)
     print(f"ie: {ie:.3e}")
